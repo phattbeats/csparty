@@ -61,6 +61,9 @@ simple = { limit = 20, period = 60 }
 [vars]
 # PHATT ID hub (PHA-4091): lobby checks ?pa= assertions against <hub>/auth/phatt-id/key. Empty = everyone is a guest.
 PHATT_HUB = "https://clubhouse.phatt.vip"
+# Arcade service (PHA-4091 / PHA-5028): members' match_end, turn_timeout and daily_complete lines, sent after the hub has the seat.
+# Needs the secrets ARCADE_KID (k1) and ARCADE_SECRET (the csparty entry of the arcade's SURFACE_SECRETS); either unset = off.
+ARCADE_URL = "https://arcade.phatt.vip"
 # Capacity: game servers that are already running, each behind its own relay (web/relay.js). The relay with
 # RELAY_ID=<id> and the same LOBBY_SECRET accepts this Worker's per-lobby tokens as its party key.
 # A slot is handed to a lobby only while its relay reports 0 peers, so friends already playing there are safe.
