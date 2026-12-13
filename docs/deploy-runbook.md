@@ -741,3 +741,27 @@ E2E: `tools/dev/touchmenu_e2e.js` (isolated stack; `DESKTOP=1` for the keyboard 
 - First visit on live makes a silent PHATT ID round trip (hub and back) that reloads the page; anything typed in the first
   second or two is lost. The e2e waits it out.
 
+
+## PHA-4096: CS Party daily XP on (lobby Worker, 2026-12-13 ~12:28 UTC)
+
+- Brandon: "Test it full E2e, then we can get it live." Worker `csparty-lobby` (PHATT MEDIA CLUB, `CLOUDFLARE_TOKEN_WORKERS`) now has
+  `ARCADE_URL=https://arcade.phatt.vip` (wrangler.toml var) and the secrets `ARCADE_KID=k1` / `ARCADE_SECRET` (piped from
+  `/srv/games/env/cs-party-agent.env`, never printed; its hash matches the `csparty.k1` entry of the arcade's `SURFACE_SECRETS`).
+  Members' seats now go to the hub first and then to the arcade: `match_end`, `turn_timeout`, `daily_complete` (`finish_match` 150,
+  `win_minigame` 100).
+- The 2026-11-18 "dailies deployed" note in the arcade repo (docs/ARCADE-SYSTEMS.md) went to the stale Brandon@phatt.tech copy, which
+  doesn't serve party.phatt.vip. Before today the live arcade had **0** csparty events and 0 csparty ledger rows.
+- Double counting, checked: match XP is only the hub's Clubhouse `result` (the lobby sends `match_end`, never `result`); the hub skips
+  CS Party dailies (`server/progress.js` `dailies`), so only the lobby sends them; daily ids are per member and UTC day, and the arcade's
+  ledger ref is per member-local day, so a second match the same day pays nothing; the agent tails game logs from "now" after a restart,
+  so a seat_result is never re-sent.
+- E2E before going live: `lobby/test/arcade_e2e.mjs` (header has the commands), `wrangler dev` against the **live arcade image** with its
+  own empty Postgres on the RAID, hub stand-in forwarding as the hub does: 25/25. Two members and a guest, two matches. A finishes and wins
+  3 minigames (dailies 150 + 100, four achievements); B times out 6 of 10 turns (no daily, Slow Poke); the guest leaves no trace. Exactly
+  one Clubhouse result per member per match, no csparty `result`. Replaying match 1's 11 lines verbatim: 11 duplicates and XP unchanged.
+  A same-day second match pays A no daily, only the hub's match XP. The test stack was removed afterwards.
+- Deployed from main 051ece2 with the gate in the same script (relay peers 0, 0 lobby servers, capacity running 0 / queued 0, /api/public
+  empty). Version `dc32ed43-2977-4cf5-84f6-ddc62afff14e`. Live checks: `wrangler versions view` lists the three bindings; a signed probe
+  with the same key from the agent container got `200 rejected unknown_member` (signature, kid, surface and type accepted; nothing stored).
+  Not yet seen: a real member's daily on the live ledger.
+- Rollback: `npx wrangler rollback 589f4882-9c3a-404d-91dd-9e554a58eac8` (dailies dormant again), or `npx wrangler secret delete ARCADE_SECRET`.
