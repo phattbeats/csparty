@@ -291,7 +291,7 @@ new g_fenceN, Float:g_fence[MAX_FENCE][5];   // x1 y1 x2 y2 z
 new g_cam, g_hostageEnt, g_trapEnt[MAX_NODES], g_beamSpr;
 // map overlay (toggle_map_view): its entities, the per-space draw height and the planned overhead shot
 new g_mapEnt[MAX_NODES * 8], g_mapEntN, bool:g_mapEntFlag[2048], bool:g_mapHide[2048], g_mapMark[SEATS + 2], g_mapSpace[MAX_NODES], Float:g_nodeDrawZ[MAX_NODES];
-new Float:g_mapCam[3], Float:g_mapLook[3], Float:g_mapH, Float:g_mapPlane;
+new Float:g_mapCam[3], Float:g_mapLook[3], Float:g_mapH, Float:g_mapPlane, g_mapBack;
 new Float:g_camPos[3], Float:g_camAng[3];
 new g_msgScoreInfo;
 #define DICE_HALF   18.0
@@ -356,6 +356,7 @@ public plugin_precache()
 	for (new i = 0; i < sizeof SFX_MISC; i++) precache_sound(SFX_MISC[i]);
 	g_beamSpr = precache_model("sprites/laserbeam.spr");
 	precache_model("sprites/csp_space.spr"); precache_model("sprites/csp_face.spr");   // tools/build_mapicons.py: a frame per space type / character
+	precache_model("sprites/csp/map_backdrop.spr");   // tools/build_backdrop.py: under the board in the map view
 	precache_model("models/csp_tile.mdl");
 	hats_precache();
 }
@@ -1786,7 +1787,7 @@ new g_camPick = -1, Float:g_camPickAt, Float:g_camArm = 1.0, Float:g_camBaseZ;
 cam_shot(mode, Float:hold = 0.0)
 {
 	// into or out of the map view: cut, don't fly through the walls and the sky
-	if ((g_camMode == CAM_MAP) != (mode == CAM_MAP)) { g_camSnap = true; map_overlay_show(mode == CAM_MAP); }
+	if ((g_camMode == CAM_MAP) != (mode == CAM_MAP)) { g_camSnap = true; map_overlay_show(mode == CAM_MAP); client_cmd(0, "echo CSP_MAPVIEW_%d", mode == CAM_MAP ? 1 : 0); }   // the browser page shows the space legend (boot.js)
 	if (mode != g_camMode) g_camPick = -1;
 	g_camMode = mode;
 	g_camUntil = hold > 0.0 ? get_gametime() + hold : 0.0;
@@ -2185,6 +2186,13 @@ map_overlay_spawn()
 	if (!g_nodeCount) return;
 	for (new n = 0; n < g_nodeCount; n++) g_nodeDrawZ[n] = map_draw_z(n);
 	map_view_plan();   // spaces and pieces sit on a plane over the whole map (map_proj), so they need the overhead camera
+	// PHA-4096: a dark sheet under the whole board. From up there the screen past the map's edges sees no surface, so
+	// nothing was drawn there and it kept old frames (the street view), flickering between them where the browser
+	// rotates buffers. The farthest thing in view, so everything else draws over it. Placed in map_overlay_show.
+	// kRenderTransColor at full alpha, like the spaces: drawn solid (kRenderNormal), the phone renderer (r_scene_scale)
+	// skipped it for a frame every ~10 s and the sky flashed through.
+	g_mapBack = mark_ent("sprites/csp/map_backdrop.spr", 255, 255, 255); map_flag(g_mapBack);
+	if (g_mapBack) entity_set_int(g_mapBack, EV_INT_rendermode, kRenderTransColor);
 	for (new n = 0; n < g_nodeCount; n++)
 	for (new k = 0; k < g_nodeNextN[n]; k++)
 	{
@@ -2247,7 +2255,18 @@ map_overlay_show(bool:on)
 {
 	for (new i = 0; i < g_mapEntN; i++)
 		if (is_valid_ent(g_mapEnt[i])) entity_set_int(g_mapEnt[i], EV_INT_effects, on ? 0 : EF_NODRAW);
-	if (on) map_marks_step();
+	if (on) { map_backdrop_place(); map_marks_step(); }
+}
+
+// Under the lowest space (deeper than the floors you can see from above), centred on the camera, about 5x the camera's
+// height across: a screen wider than 16:9, a wider fov or the corners all still land on it. A sprite's scale goes over
+// the network as 8.8 fixed point (max 256); 128 px x 255 covers a camera up to ~6500 units above it.
+map_backdrop_place()
+{
+	if (!is_valid_ent(g_mapBack)) return;
+	new Float:o[3]; o[0] = g_mapCam[0]; o[1] = g_mapCam[1]; o[2] = g_mapCam[2] - g_mapH - 768.0;
+	entity_set_origin(g_mapBack, o);
+	entity_set_float(g_mapBack, EV_FL_scale, floatmin(255.0, (g_mapH + 768.0) * 5.0 / 128.0));
 }
 
 // Fit the whole board on screen, straight down. Assumes the narrowest view a client might have (fov 90 on a
@@ -2274,7 +2293,7 @@ map_view_plan()
 	for (new n = 0; n < g_nodeCount; n++) top = floatmax(top, g_nodeDrawZ[n]);
 	g_mapPlane = floatmax(lo[2] + h * 0.5, top + 400.0);
 	// the far corners must be inside the clients' draw distance
-	new Float:far = floatsqroot(h * h + hx * hx + hy * hy) + 600.0;
+	new Float:far = floatmax(floatsqroot(h * h + hx * hx + hy * hy) + 600.0, h + 768.0 + 256.0);   // and the backdrop (map_backdrop_place)
 	if (get_cvar_float("sv_zmax") < far) set_cvar_float("sv_zmax", float(floatround(far / 1024.0, floatround_ceil) * 1024));
 }
 
@@ -2319,7 +2338,7 @@ map_marks_step()
 		entity_set_float(r, EV_FL_scale, dia * 1.45 * fk / 128.0);   // a ring around the portrait
 		new Float:col[3]; for (new k = 0; k < 3; k++) col[k] = float(CHAR_COL[g_seatSkin[g_cur]][k]);
 		entity_set_vector(r, EV_VEC_rendercolor, col);
-		entity_set_int(r, EV_INT_renderfx, kRenderFxPulseFastWide);
+		// steady (PHA-4096): it pulsed (kRenderFxPulseFastWide) for as long as the map was up; the colour already says whose turn
 	}
 	new h = g_mapMark[SEATS];
 	if (is_valid_ent(h))
