@@ -1,9 +1,12 @@
 // PHATT ID members end to end (PHA-4091) against `wrangler dev`, with this script playing the PHATT ID hub (its /key and a
 // signed assertion), the arcade (POST /api/events, HMAC checked) and the pool-agent. A member and a guest play one match:
 // only the member's results reach the arcade, under their PHATT ID, and a second device takes the member's seat over.
-//   worker: npx wrangler dev --port 8789 --var 'POOL:[]' --var AUTOSTART_SECS:3 --var PHATT_HUB:http://127.0.0.1:18098 \
-//             --var ARCADE_URL:http://127.0.0.1:18098   (.dev.vars: LOBBY_SECRET, ARCADE_KID=k1, ARCADE_SECRET=dev-arcade-secret)
+//   worker: npx wrangler dev --port 8789 --local-upstream 127.0.0.1:8789 --var 'POOL:[]' --var AUTOSTART_SECS:3 \
+//             --var PHATT_HUB:http://127.0.0.1:18098 --var ARCADE_URL:http://127.0.0.1:18098 --var ARCADE_KID:k1 --var ARCADE_SECRET:dev-arcade-secret
 //   node test/member_test.mjs   [LOBBY=http://127.0.0.1:8789]   (needs web/node_modules)
+// --local-upstream: without it wrangler dev hands the Worker the custom-domain host (party.phatt.vip), the pass's audience
+// (127.0.0.1) never matches and every member is a guest. Restart wrangler dev between runs: each run makes a new hub key
+// and the Worker caches the old one for 10 minutes.
 import crypto from "node:crypto";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -22,7 +25,7 @@ const until = async (pred, ms = 8000) => { const end = Date.now() + ms; while (D
 const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
 const x = publicKey.export({ format: "jwk" }).x;
 const assertion = (claims) => {
-  const t = Math.floor(Date.now() / 1000), body = Buffer.from(JSON.stringify({ sub: SUB, aud: AUD, iat: t, exp: t + 300, display: "Brandy", ...claims })).toString("base64url");
+  const t = Math.floor(Date.now() / 1000), body = Buffer.from(JSON.stringify({ sub: SUB, aud: AUD, iat: t, exp: t + 300, name: "Brandy", ...claims })).toString("base64url");
   return `pa1.${body}.${crypto.sign(null, Buffer.from("pa1." + body), privateKey).toString("base64url")}`;
 };
 // --- the arcade: checks the csparty surface signature, records the lines
@@ -109,6 +112,9 @@ check(me?.arcade_id === SUB && me.game === "csparty", "match_end is under the me
 check(JSON.stringify(me?.payload) === JSON.stringify({ players: 2, party_size: 2, placement: 1, score: 4, rounds: 10, winner: true, awards: 0, mg_wins: 3, timeouts: 1 }), `match_end payload (${JSON.stringify(me?.payload)})`);
 check(arcade.filter((e) => e.type === "turn_timeout").length === 1, "one turn_timeout for the one timed-out turn");
 await sleep(1500);
+// PHA-5028 dailies: 1 timeout in 10 turns finished the match, 3 minigames won
+const dl = arcade.filter((e) => e.type === "daily_complete").map((e) => e.payload?.daily).sort().join(",");
+check(dl === "finish_match,win_minigame", `the member's dailies reached the arcade (${dl})`);
 check(arcade.every((e) => e.arcade_id === SUB) && !JSON.stringify(arcade).includes(pG) && !JSON.stringify(arcade).includes("Guesty"), "nothing about the guest reached the arcade");
 const hz = await (await fetch(`${LOBBY}/healthz`)).json();
 check(hz.arcade?.on && hz.arcade.queued === 0 && hz.arcade.sent >= 1 && hz.arcade.unlocked >= 1, `/healthz shows the sender (${JSON.stringify(hz.arcade)})`);

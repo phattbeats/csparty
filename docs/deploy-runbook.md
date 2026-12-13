@@ -719,6 +719,25 @@ E2E: `tools/dev/touchmenu_e2e.js` (isolated stack; `DESKTOP=1` for the keyboard 
   frame-to-frame change, legend 2/2 at 1280x720 and 780x360; live, a GPU browser on csparty.phatt.vip downloaded the
   sprite, saw the backdrop and the legend show and hide, 61 frames steady over 10 s (bot match started and stopped over
   rcon, `csp_turn_timeout` restored to 45).
-- Not deployed: the lobby Worker line for a 5th joiner (`lobby/public/lobby.js`). Main's Worker code carries PHA-5028's
-  `daily_complete` sender, which is not live; a `wrangler deploy` from main would ship it too.
+- Lobby Worker: deployed from main later the same day (next section).
 - Rollback: `/srv/compose.yml.bak-pha4096-20261213T065635Z` + `docker compose up -d --no-deps cs-party-server cs-party-relay cs-party-agent`.
+
+## PHA-4096: lobby Worker from main (5th-joiner line + PHA-5028 dailies code, 2026-12-13 ~12:10 UTC)
+
+- Brandon picked "deploy main as is". Worker `csparty-lobby` on the **PHATT MEDIA CLUB** account (`CLOUDFLARE_TOKEN_WORKERS`,
+  `CLOUDFLARE_ACCOUNT_ID=01f8165b676b58b89e999907457e310e`; it serves `party.phatt.vip`). The Brandon@phatt.tech copy is stale.
+  Deployed from a clean worktree of main 9a4d516 with plain `npx wrangler deploy`, gate in the same command: relay peers 0,
+  0 lobby servers and 0 queued (`/api/capacity`), `/api/public` empty. Only `lobby.js` changed among the static files.
+  Version `589f4882-9c3a-404d-91dd-9e554a58eac8`; rollback `npx wrangler rollback 29ef3f26-153e-40c3-a182-a5f7787925ea` (same token).
+- Changes: a 5th joiner reads "All 4 seats are taken, so you're watching this one." (`lobby/public/lobby.js`); `src/arcade.js`
+  carries PHA-5028's `daily_complete` lines (`finish_match`, `win_minigame`). **The dailies are dormant on live**: they go out only
+  with the arcade service on (`ARCADE_URL` var + `ARCADE_KID` / `ARCADE_SECRET` secrets), and this Worker has only the hub
+  (`PHATT_HUB` + `CSPARTY_RESULT_KEY`). `/healthz` `arcade.on` is true from the hub alone.
+- E2E before deploy (`wrangler dev`): `lobby_test` all pass; `member_test` 16/16 incl. both dailies reaching a fake arcade (the
+  test needed `--local-upstream`, see its header, and the `name` claim of phatt-id-verify); `spectator_e2e.cjs` 10/10 (five
+  browsers, the 5th told why, gets a seat when one frees). After deploy: `spectator_e2e.cjs` against `https://party.phatt.vip`
+  10/10, run in `mcr.microsoft.com/playwright:v1.57.0-noble` on the RAID (`--network host`, `npm i playwright-core@1.57.0`);
+  the RAID browserless (`:3000`, 5 sessions) was full with other agents' sessions.
+- First visit on live makes a silent PHATT ID round trip (hub and back) that reloads the page; anything typed in the first
+  second or two is lost. The e2e waits it out.
+
