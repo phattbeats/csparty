@@ -698,3 +698,27 @@ E2E: `tools/dev/touchmenu_e2e.js` (isolated stack; `DESKTOP=1` for the keyboard 
 - Rollback: `/srv/compose.yml.bak-pha5163-20261114T213933Z` (all PHA-5163 tags) + `docker compose up -d --no-deps
   cs-party-server cs-party-agent`; Worker `npx wrangler rollback 7f8abe33-4ff4-4f35-9d99-0c90d64fdb55` (token above).
   Stale looks are harmless: without the Worker message nothing is sent.
+
+## PHA-4096: map legend + map view stops flashing (server 0.5.43-vq, relay 0.4.45, 2026-12-13)
+
+- `cs-party-server:0.5.43-vq` = 0.5.42-vq + `cs_party.amxx` (branch `pha-4096-legend`) + `sprites/csp/map_backdrop.spr`
+  (`tools/build_backdrop.py`). The plugin echoes `CSP_MAPVIEW_0/1` for the page's legend, lays a dark backdrop under the
+  board while the map is up and no longer pulses the whose-turn ring. The agent's `IMAGE` is 0.5.43-vq too, so lobby
+  servers get it. Build context `/srv/cs-party/build/pha4096/`.
+- Why the map flashed: the overhead camera is outside the world, so the screen past the board's edges sees no surface and
+  nothing was drawn there. The engine doesn't clear between frames (`gl_clear 0`), so those pixels kept old frames of the
+  street view; on phones (`r_scene_scale` renders into a buffer nobody clears) and in browsers that rotate buffers they
+  flickered. `+gl_clear 1` on the page does not reach the phone path; the backdrop covers every client. Drawn solid
+  (`kRenderNormal`) the phone renderer skipped it for a frame every ~10 s, so it is `kRenderTransColor` like the spaces.
+- `cs-party-relay:0.4.45` = 0.4.41 + the legend only: `boot.3e459deb20.js` (the live `boot.2a4843ef89.js` + one line),
+  `index.html` (legend CSS and `#maplegend`, script tag and `__ASSETS` renamed) and `assets.json`. Main's undeployed web
+  copy changes stay out. The agent stays 0.4.44.
+- The sprite downloads over the game channel (95 bytes compressed); `gamedata.zip` unchanged, `web/gamedata.manifest`
+  lists it for the next repack.
+- Verified: isolated RAID stack (GPU browser), phone profile 30 s / 836 frames and desktop 15 s / 333 frames with no
+  frame-to-frame change, legend 2/2 at 1280x720 and 780x360; live, a GPU browser on csparty.phatt.vip downloaded the
+  sprite, saw the backdrop and the legend show and hide, 61 frames steady over 10 s (bot match started and stopped over
+  rcon, `csp_turn_timeout` restored to 45).
+- Not deployed: the lobby Worker line for a 5th joiner (`lobby/public/lobby.js`). Main's Worker code carries PHA-5028's
+  `daily_complete` sender, which is not live; a `wrangler deploy` from main would ship it too.
+- Rollback: `/srv/compose.yml.bak-pha4096-20261213T065635Z` + `docker compose up -d --no-deps cs-party-server cs-party-relay cs-party-agent`.
