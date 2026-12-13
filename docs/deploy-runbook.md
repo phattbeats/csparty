@@ -763,5 +763,10 @@ E2E: `tools/dev/touchmenu_e2e.js` (isolated stack; `DESKTOP=1` for the keyboard 
 - Deployed from main 051ece2 with the gate in the same script (relay peers 0, 0 lobby servers, capacity running 0 / queued 0, /api/public
   empty). Version `dc32ed43-2977-4cf5-84f6-ddc62afff14e`. Live checks: `wrangler versions view` lists the three bindings; a signed probe
   with the same key from the agent container got `200 rejected unknown_member` (signature, kid, surface and type accepted; nothing stored).
-  Not yet seen: a real member's daily on the live ledger.
+  Live member proof (13:15 UTC, lobby JDDVD): new Authentik user `pha4096-livetest` (external, `phatt-member`, deactivated and password
+  made unusable afterwards) signed in through the hub, hosted a party, a guest joined, both readied and loaded in (SwiftShader browsers
+  on the RAID; the GPU flags there render no frames in the playwright image). Ended over rcon on the lobby server (`csp_finish 1`).
+  Arcade ledger for the member: csparty `daily:…:finish_match:2026-12-13` 150 and `winner_winner` 50; the hub's one Clubhouse `result`
+  230. csparty events: `match_end` + `daily_complete` only (no `win_minigame`, 0 minigame wins). The guest left nothing. Lobby `/healthz`
+  `sent 2, dropped 0, unlocked 1`.
 - Rollback: `npx wrangler rollback 589f4882-9c3a-404d-91dd-9e554a58eac8` (dailies dormant again), or `npx wrangler secret delete ARCADE_SECRET`.
