@@ -1138,8 +1138,9 @@
           const hw = /CSP_HOWTO_(\d+)/.exec(t);
           if (hw) howto = HOWTO[+hw[1]] || "";
           else if (t.includes("CSP_MAPVIEW_")) $("maplegend").hidden = !t.includes("CSP_MAPVIEW_1");
-          else if (t.includes("CSP_THEME_PLAY")) musicPlay(true);
-          else if (t.includes("CSP_THEME_STOP") && music.want) musicStop();
+          // the theme starts at the winner banner and stops at "Match start": the match's end and start for the arcade (PHA-5924)
+          else if (t.includes("CSP_THEME_PLAY")) { musicPlay(true); partyDone(); }
+          else if (t.includes("CSP_THEME_STOP")) { partyAgain(); if (music.want) musicStop(); }
           else if (t.includes("CSP_MUSIC_BOARD")) boardPlay();
           else if (t.includes("CSP_MUSIC_OFF") && board.want) fadeOut(board, 1500);
           else if (t.includes("CSP_BACK_TO_LOBBY")) backToLobby();
@@ -1227,7 +1228,10 @@
   // ?party=CODE&m=TOKEN on the hand-off link, so party/phatt-party.js (deferred, hence DOMContentLoaded) knows the
   // group on this origin too: it shows who is where, chat, and the host's "take the party to…". Here we only say
   // "playing" in the lobby's code, "done" when the match ends, and guard a mid-match leave.
-  let partyDone = () => {};
+  // "done" goes at the winner banner, not at CSP_BACK_TO_LOBBY: that comes ~111 s later, after the podium song, and players who
+  // close the tab on the podium were counted as abandoning a match they had finished (PHA-5924). A drop-in server with no lobby
+  // plays on: its next "Match start" says "playing" again, so each match is its own run.
+  let partyDone = () => {}, partyAgain = () => {};
   const partyLink = (href) => { const P = window.PhattParty; if (!P) return href; try { const u = new URL(href); if (P.code) u.searchParams.set("party", P.code); u.searchParams.set("m", P.member); return u.href; } catch { return href; } };
   function partyInit() {
     const P = window.PhattParty; if (!P) return;
@@ -1235,7 +1239,9 @@
     P.setGuard(() => (inGame() ? "You are mid-match. Leaving hands your seat to a bot." : ""));
     // where I am goes to the arcade chat too (the Table channel), party or not
     P.ready.then(() => P.setWhere({ room, status: "playing" }));
-    partyDone = () => P.setWhere({ room, status: "done" });
+    let over = false;
+    partyDone = () => { if (!over) { over = true; P.setWhere({ room, status: "done" }); } };
+    partyAgain = () => { if (over) { over = false; P.setWhere({ room, status: "playing" }); } };
   }
   if (document.readyState === "loading") addEventListener("DOMContentLoaded", partyInit); else partyInit();
 })();
