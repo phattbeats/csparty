@@ -24,7 +24,7 @@ export const EVENTS = {
   lobby_left: [["phase", "reason"], ["secs_in_lobby"]],
   lobby_expired: [["reached"], ["lifetime_s", "matches"]],
   lobby_closed: [["reason"], ["lifetime_s"]],
-  match_started: [["board", "start_mode", "host_id"], ["humans", "bots", "queue_wait_s"]],
+  match_started: [["board", "start_mode", "host_id", "turns"], ["humans", "bots", "queue_wait_s"]],
   start_queued: [["start_mode"], []],
   match_closed: [["reason", "outcome", "last_minigame"], ["duration_s", "last_round"]],
   reconnect: [["outcome"], ["gap_s"]],

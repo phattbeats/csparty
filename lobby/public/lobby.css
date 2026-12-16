@@ -35,6 +35,17 @@ button:focus-visible, input:focus-visible, .button:focus-visible { outline:3px s
 #ready[aria-pressed=true] { background:var(--ok); border-color:#d8f5b8 #3d6a1d #3d6a1d #d8f5b8; }
 .check { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--muted); cursor:pointer; }
 .check input { accent-color:var(--amber); width:18px; height:18px; }
+.seg { border:0; padding:0; margin:0; min-width:0; }
+.seg legend { padding:0; }
+.seg-opts { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+.seg label { position:relative; cursor:pointer; }
+.seg input { position:absolute; opacity:0; width:1px; height:1px; }
+.seg span { display:grid; gap:3px; padding:9px 8px; text-align:center; font:bold 14px/1.1 Tahoma, Arial, sans-serif; color:var(--cream);
+  border:2px solid; border-color:#737863 #0c100a #0c100a #737863; }
+.seg small { font:12px/1.2 "Courier New", monospace; color:var(--muted); }
+.seg input:checked + span { background:var(--amber); color:#232419; border-color:#ffdf94 #8a5a12 #8a5a12 #ffdf94; }
+.seg input:checked + span small { color:#3a3420; }
+.seg input:focus-visible + span { outline:3px solid #fff2a8; outline-offset:3px; }
 .status { min-height:1.4em; font:13px/1.4 "Courier New", monospace; color:var(--muted); }
 .status.big { font:bold 16px/1.4 Tahoma, Arial, sans-serif; color:var(--cream); }
 .status.err { color:var(--err); }

@@ -19,6 +19,7 @@
 // IDLE_SECS (90), NOSHOW_SECS (240), LINGER_SECS (120), READY_SECS (300), MAX_MATCH_SECS (10800), DRAIN (0),
 // EXTRA_CVARS ("csp_turns 1;csp_speed 0.3": set on every lobby server once it is up; tests), RCON_PASSWORD (the
 // same rcon password on every lobby server instead of a random one each; tests).
+// The Worker's "start" carries the host's match length (PHA-5930): csp_turns, set by rcon with the other cvars.
 import crypto from "node:crypto";
 import dgram from "node:dgram";
 import fs from "node:fs";
@@ -27,7 +28,7 @@ import { WebSocket } from "ws";
 import { looksFor } from "./looks.js";
 
 const env = process.env;
-const VERSION = "0.1.2";
+const VERSION = "0.1.3";
 const HOST_ID = env.RELAY_ID || "raid1";
 const LOBBY_WS = env.LOBBY_WS || "";
 const SECRET = env.LOBBY_SECRET || "";
@@ -171,7 +172,8 @@ const onLine = (l, line) => {
   send({ t: "ev", code: l.code, name: m[1], data, at: Date.now() });
 };
 
-const startLobby = async (code) => {
+// turns: 1..30 from the Worker's "start", else 0 (a Worker from before PHA-5930: the plugin's own default)
+const startLobby = async (code, turns = 0) => {
   let have = lobbies.get(code);
   // a rematch: the Worker stops the finished server and starts a new one; the old one may still be going away
   if (have?.finishedAt && have.state !== "stopping") stopLobby(have, "rematch", false);
@@ -201,7 +203,9 @@ const startLobby = async (code) => {
     await tail(l, since);   // from just before the start: the map takes 10 s or more, so nothing is missed
     await ready;
     // cvars ride rcon: on the command line they run before the plugin has registered them
-    for (const c of ["csp_one_match 1", `hostname "CS Party ${code}"`, ...EXTRA_CVARS]) await rcon(l.port, l.rcon, c);
+    for (const c of ["csp_one_match 1", `hostname "CS Party ${code}"`]) await rcon(l.port, l.rcon, c);
+    if (turns) log(`[${code}] csp_turns ${turns}: ${await setCvar(l, "csp_turns", turns) ? "set" : "NOT confirmed"}`);
+    for (const c of EXTRA_CVARS) await rcon(l.port, l.rcon, c);
     l.state = "ready"; l.readyAt = Date.now();
     log(`[${code}] ready after ${Math.round((l.readyAt - l.created) / 1000)} s`);
     send({ t: "started", code, url: PUBLIC_URL });
@@ -211,6 +215,17 @@ const startLobby = async (code) => {
     if (lobbies.get(code) === l) await stopLobby(l, "start_failed", false);
     send({ t: "start_failed", code, error: e.message });
   }
+};
+
+// A cvar the match depends on (csp_turns): set it, read it back, a few tries. A server busy right after "ready" can
+// drop an rcon packet without an answer. The plugin reads csp_turns when the match starts, not before.
+const setCvar = async (l, name, value) => {
+  for (let i = 0; i < 5 && l.state !== "stopping"; i++) {
+    await rcon(l.port, l.rcon, `${name} ${value}`);
+    if (new RegExp(`"${name}" is "${value}"`).test(await rcon(l.port, l.rcon, name) || "")) return true;
+    await sleep(1000);
+  }
+  return false;
 };
 
 // PHATT ID looks (PHA-5163): the Worker names this lobby's members ([{pid, aid}]); the arcade says what they wear
@@ -326,7 +341,7 @@ const connect = () => {
     const s = raw.toString();
     if (s === "pong") return;
     let m; try { m = JSON.parse(s); } catch { return; }
-    if (m.t === "start" && /^[A-Z2-9]{5}$/.test(m.code)) startLobby(m.code);
+    if (m.t === "start" && /^[A-Z2-9]{5}$/.test(m.code)) startLobby(m.code, Number.isInteger(m.turns) && m.turns >= 1 && m.turns <= 30 ? m.turns : 0);
     else if (m.t === "stop" && lobbies.has(m.code)) stopLobby(lobbies.get(m.code), m.reason || "lobby", false);
     else if (m.t === "looks" && lobbies.has(m.code)) applyLooks(lobbies.get(m.code), m.members).catch((e) => log(`[${m.code}] looks: ${e.message}`));
     else if (m.t === "drain") { drain = !!m.on; log(`drain ${drain ? "on" : "off"}`); sendCap(); }

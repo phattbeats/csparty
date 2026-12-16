@@ -144,7 +144,14 @@ Q1.send({ t: "seeking", seeking: false });
 check(!!(await Q1.until((s) => !s.seeking && s.startsIn === 0)), "host stops looking: no fill countdown");
 Q1.send({ t: "public", public: false }); Q1.send({ t: "seeking", seeking: true });
 check(!!(await Q1.until((s) => s.seeking && s.public)), "looking for players lists the party publicly");
-for (const m of [Q1, Q2]) m.ws.close();
+// PHA-5930: quick play skips a party whose host is away (only the host can start; a newcomer could only wait)
+Q1.ws.close(); await sleep(600);
+const q3 = await qp("pid-quick3xxxx", "Qthree");
+check(q3.body.code !== q1.body.code, `host away -> quick play doesn't send a newcomer to that party (${q3.body.code} vs ${q1.body.code})`);
+const Q1b = new Member(q1.body.code, "pid-quick1xxxx", "Qone"); await Q1b.open; await sleep(600);
+const q4 = await qp("pid-quick4xxxx", "Qfour");
+check(q4.body.code === q1.body.code, `host back -> the party takes quick play again (${q4.body.code})`);
+for (const m of [Q1b, Q2]) m.ws.close();
 
 // --- rate limit on creates
 let limited = false;

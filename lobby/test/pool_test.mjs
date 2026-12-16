@@ -76,9 +76,11 @@ check(!JSON.stringify(cap).match(/"code"/), "capacity lists no lobby codes");
 
 // --- start: the agent is asked, the lobby waits for it, then everyone gets a key for that lobby's server
 const A = await party("a");
+check(!!(await A.m.until((s) => s.turns === 10 && s.turnChoices?.join() === "10,15")), "new lobby defaults to Short, 10 turns (PHA-5930)");
 A.m.send({ t: "start" });
 const stA = await ag.take((m) => m.t === "start" && m.code === A.code);
 check(!!stA, `host start -> agent told to start ${A.code}`);
+check(stA?.turns === 10, `agent's start carries the default 10 turns (${stA?.turns})`);
 check(!!(await A.m.until((s) => s.state === "starting")), "lobby shows starting while the server comes up");
 routes[A.code] = 27999;
 ag.send({ t: "started", code: A.code, url: RELAY });
@@ -107,9 +109,14 @@ ag.send({ t: "ev", code: A.code, name: "match_finished", data: { winner: "GSG-9"
 check(!!(await A.m.until((s) => s.state === "open" && !s.go)), "match_finished -> lobby open for a rematch");
 await sleep(200); cap = await (await fetch(`${LOBBY}/api/capacity`)).json();
 // rematch while the finished server still lingers: the old one is stopped, a new one started
+A.m.send({ t: "turns", turns: 7 });
+A.m.send({ t: "turns", turns: 15 });
+check(!!(await A.m.until((s) => s.turns === 15)), "host picks Standard: lobby shows 15 turns (7 ignored)");
 A.m.send({ t: "start" });
 check(!!(await ag.take((m) => m.t === "stop" && m.code === A.code && m.reason === "rematch")), "rematch -> the lingering finished server is stopped");
-check(!!(await ag.take((m) => m.t === "start" && m.code === A.code)), "rematch -> a fresh server is started");
+const stA2 = await ag.take((m) => m.t === "start" && m.code === A.code);
+check(!!stA2, "rematch -> a fresh server is started");
+check(stA2?.turns === 15, `the host's pick reaches the agent: 15 turns (${stA2?.turns})`);
 ag.send({ t: "started", code: A.code, url: RELAY });
 check(!!(await A.m.until((s) => s.state === "in_match")), "rematch in match");
 
