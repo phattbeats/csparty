@@ -770,3 +770,16 @@ E2E: `tools/dev/touchmenu_e2e.js` (isolated stack; `DESKTOP=1` for the keyboard 
   230. csparty events: `match_end` + `daily_complete` only (no `win_minigame`, 0 minigame wins). The guest left nothing. Lobby `/healthz`
   `sent 2, dropped 0, unlocked 1`.
 - Rollback: `npx wrangler rollback 589f4882-9c3a-404d-91dd-9e554a58eac8` (dailies dormant again), or `npx wrangler secret delete ARCADE_SECRET`.
+
+## PHA-5930: match length pick + quick play skips away hosts (agent 0.1.3 + lobby Worker, 2026-12-16 ~10:05 UTC)
+
+- Why: a 15-turn match ran 1928 s (32 min); the one real group that week closed their tabs at 23-28 min. House: default 10 turns,
+  host can pick Standard 15; quick play must not send a newcomer to a lobby whose host is away (only the host can start).
+- Lobby Worker (`CLOUDFLARE_TOKEN_WORKERS`, account 01f8165b...): versions `b9c26dd0`, then `00d69094` (`lobby.js?v=9`, `lobby.css?v=4`:
+  the first deploy served the old `?v=8` script from the edge for a while, so the picker stayed hidden). Rollback `npx wrangler rollback dc32ed43-2977-4cf5-84f6-ddc62afff14e`.
+- vps1: `cs-party-agent` image `cs-party-relay:0.4.44-pha5930` (FROM 0.4.44 + `web/pool-agent.js` 0.1.3, `/srv/cs-party/build/pha5930/`).
+  Relay and server untouched. Gate: relay peers 0, lobbyServers 0. Undo: `/srv/compose.yml.bak-pha5930-20261216T100355Z` + `up -d --no-deps cs-party-agent`.
+- The static `POOL` server (`raid1` fallback, used only when no agent has room) still plays the plugin default `csp_turns 15`.
+- Verified: `lobby_test` all pass (new: away host skipped, host back taken again), `pool_test` 47/47 (new: default 10 reaches the agent,
+  7 ignored, a switch to 15 reaches the agent). Live, desktop through browserless: Short -> agent log `[W5NBZ] csp_turns 10: set`,
+  Standard -> `[DFUAF] csp_turns 15: set`, no page errors.
