@@ -185,6 +185,10 @@
   $("end").addEventListener("click", () => { if (confirm("End the match for everyone and go back to the lobby?")) send({ t: "end" }); });
   $("lobby-public").addEventListener("change", () => send({ t: "public", public: $("lobby-public").checked }));
   $("lobby-seeking").addEventListener("change", () => send({ t: "seeking", seeking: $("lobby-seeking").checked }));
+  // match length (PHA-5930): the host picks; everyone else sees the pick
+  const turnRadios = [...document.querySelectorAll('input[name="turns"]')];
+  for (const r of turnRadios) r.addEventListener("change", () => { if (r.checked) send({ t: "turns", turns: +r.value }); });
+  const TURN_LABEL = { 10: "Short: 10 turns, about 20 min", 15: "Standard: 15 turns, about 30 min" };
 
   function lobbyStatus(t, err) { $("lobby-status").textContent = t; $("lobby-status").className = "status big" + (err ? " err" : ""); }
 
@@ -248,6 +252,11 @@
     $("start").hidden = !isHost || !open;
     $("public-wrap").hidden = !isHost; $("lobby-public").checked = s.public;
     $("seeking-wrap").hidden = !isHost; $("lobby-seeking").checked = s.seeking;
+    const turns = s.turns || 10;
+    $("turns-wrap").hidden = !isHost || !open || !s.turnChoices;
+    for (const r of turnRadios) r.checked = +r.value === turns;
+    $("turns-note").hidden = isHost || !open || !s.turnChoices;
+    $("turns-note").textContent = `Match length: ${TURN_LABEL[turns] || `${turns} turns`}.`;
     $("end").hidden = !isHost || open;
     $("go").hidden = !(inMatch && s.go);
     if (s.go) $("go").href = withPartyQuery(s.go);

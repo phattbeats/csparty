@@ -63,6 +63,11 @@
         <p id="lobby-status" class="status big" role="status" aria-live="polite"></p>
         <button id="ready" type="button" aria-pressed="false" hidden>Ready</button>
         <button id="start" type="button" class="alt" hidden>Start now (bots fill)</button>
+        <fieldset class="seg" id="turns-wrap" hidden><legend class="eyebrow">MATCH LENGTH</legend><div class="seg-opts">
+          <label><input type="radio" name="turns" value="10"><span>Short<small>10 turns · ~20 min</small></span></label>
+          <label><input type="radio" name="turns" value="15"><span>Standard<small>15 turns · ~30 min</small></span></label>
+        </div></fieldset>
+        <p id="turns-note" class="muted small" hidden></p>
         <label class="check" id="public-wrap" hidden><input type="checkbox" id="lobby-public"> Listed publicly</label>
         <label class="check" id="seeking-wrap" hidden><input type="checkbox" id="lobby-seeking"> Fill empty seats with random players</label>
         <a id="go" class="button" hidden>Join the match</a>

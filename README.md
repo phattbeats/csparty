@@ -93,7 +93,7 @@ Remote: `RCON_PASSWORD=... tools/rcon.py csp_start` (set `rcon_password` on the 
 
 | Cvar | Default | |
 |---|---|---|
-| `csp_turns` | 15 | |
+| `csp_turns` | 15 | lobby servers get the host's pick from the pool-agent: Short 10 (default) or Standard 15 (PHA-5930) |
 | `csp_startmoney` | 800 | pistol-round money |
 | `csp_hostage_cost` | 5000 | price of a star |
 | `csp_blue` / `csp_red` | 500 / 750 | space payouts |

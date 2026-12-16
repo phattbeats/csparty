@@ -39,6 +39,14 @@ const ORPHAN_MS = 10 * 60e3;          // its agent gone this long: the lobby's m
 const START_FAILS = 3;                // lobby servers failing to start in a row before the lobby gives up
 const ACTIVE_MS = 30 * 60e3;          // the directory probes servers every minute while a lobby changed this recently
 const VIA = new Set(["code", "link", "public", "quick", "create"]);
+// Match length (PHA-5930): the host picks Short or Standard; the pool-agent sets csp_turns on the lobby's server.
+// 15 turns ran 32 min and players left at 23-28, so Short (10, about 21 min) is the default.
+const TURN_CHOICES = [10, 15];
+const DEFAULT_TURNS = 10;
+const turnsOf = (s) => (TURN_CHOICES.includes(s?.turns) ? s.turns : DEFAULT_TURNS);
+// A host who made the lobby but hasn't opened it yet (page loading) counts as here this long; quick play skips lobbies
+// whose host is away (a newcomer gets Ready but no Start until the host's seat grace runs out).
+const HOST_ARRIVE_MS = 30e3;
 // Per-IP limits (#3992, design section 10), each per minute. Overridden by the [[ratelimits]] bindings when present.
 const LOOKUPS_PER_MIN = 30;           // GET /api/lobbies/:code and quick play joins: a code is 1 in 29M, so this stops guessing
 const JOINS_PER_MIN = 20;             // lobby WebSocket opens (a reconnecting tab backs off to one every 10 s)
@@ -199,12 +207,20 @@ export class Lobby extends DurableObject {
     const s = this.s, on = this.online();
     return { state: s.state, public: s.public, seeking: s.seeking, title: s.title || "", players: s.order.length,
       online: s.order.filter((p) => on.has(p)).length, ready: s.order.filter((p) => s.members[p].ready).length,
-      host: s.members[s.host]?.name || "", created: s.created };
+      host: s.members[s.host]?.name || "", created: s.created, hostAway: this.hostAway(on) };
+  }
+  // 0: the host is here. Else the time from which the host counts as away: when their tab dropped, or, for a host who
+  // has never opened the lobby, HOST_ARRIVE_MS after they made it. A time, so the directory needs no later report.
+  hostAway(on = this.online()) {
+    const s = this.s, h = s.members[s.host];
+    if (!h) return 1;
+    if (on.has(s.host)) return 0;
+    return h.gone || h.joined + HOST_ARRIVE_MS;
   }
 
   async init(code, { pid, name, char, public: pub, seeking, via, cc, title: ttl = "" }) {
     const now = Date.now();
-    this.s = { code, title: ttl, created: now, host: pid, state: "open", public: pub, seeking: !!seeking, fillAt: 0, nextN: 1, members: {}, order: [],
+    this.s = { code, title: ttl, created: now, host: pid, state: "open", public: pub, seeking: !!seeking, turns: DEFAULT_TURNS, fillAt: 0, nextN: 1, members: {}, order: [],
       readyAt: 0, match: null, queuedAt: 0, error: "", emptySince: now, f: {}, matches: 0, log: [], notice: null };
     const m = this.addMember(pid, name, char);
     m.cc = cc;
@@ -315,6 +331,8 @@ export class Lobby extends DurableObject {
       case "public": if (isHost) { s.public = !!msg.public; if (!s.public) s.seeking = false; } break;
       // host: look for random players to fill the empty seats (lists the party publicly, quick play sends people here)
       case "seeking": if (isHost) { s.seeking = !!msg.seeking; if (s.seeking) s.public = true; } break;
+      // host: match length for the next match (PHA-5930). Not while one is starting: its server already has its turns.
+      case "turns": if (isHost && open && TURN_CHOICES.includes(msg.turns)) s.turns = msg.turns; break;
       case "start": if (isHost && open) return this.start("host_force"); break;
       // host: everyone back to the lobby (match over, or stuck). Frees the server for the next lobby.
       case "end": if (isHost && s.state !== "open") { await this.dir().releaseSlot(s.code); return this.matchEnded(false, "host_end"); } break;
@@ -391,7 +409,7 @@ export class Lobby extends DurableObject {
     const s = this.s;
     s.state = "starting"; s.readyAt = 0; s.fillAt = 0; s.startMode = mode;
     await this.save(); this.broadcast();
-    const slot = await this.dir().claimSlot(s.code);
+    const slot = await this.dir().claimSlot(s.code, turnsOf(s));
     if (slot?.pending) {
       // a pool-agent is starting this lobby's own server; the directory calls matchReady when it's up
       s.state = "starting"; s.startingSince ||= Date.now(); s.queuePos = 0; s.error = "";
@@ -417,8 +435,10 @@ export class Lobby extends DurableObject {
     const key = await lobbyToken(this.env.LOBBY_SECRET || "", slotId, s.code, exp);
     const humans = this.seatedOnline(), first = !s.f.started, mode = s.startMode, wait = s.queuedAt ? secs(Date.now() - s.queuedAt) : 0;
     s.f.started = 1;
-    this.ev("match_started", ["-", mode, slotId], [humans, Math.max(0, SEATS - humans), wait],
-      { slot: slotId, k: mode, v: wait, roll: first ? [["funnel", "started"], ["tts", ttsBucket(secs(Date.now() - s.created))]] : [] });
+    // turns: the host's pick, which only a pool-agent server gets (csp_turns by rcon); a static POOL server keeps its own
+    const turns = pool ? String(turnsOf(s)) : "";
+    this.ev("match_started", ["-", mode, slotId, turns], [humans, Math.max(0, SEATS - humans), wait],
+      { slot: slotId, k: mode, v: wait, roll: [...(first ? [["funnel", "started"], ["tts", ttsBucket(secs(Date.now() - s.created))]] : []), ...(turns ? [["match_turns", turns]] : [])] });
     s.matches = (s.matches || 0) + 1;
     s.match = { slot: slotId, url: url.replace(/\/$/, ""), key, started: Date.now(), mode, pool, progress: null };
     s.state = "in_match"; s.queuedAt = 0; s.queuePos = 0; s.startingSince = 0; s.startFails = 0; s.error = "";
@@ -592,7 +612,8 @@ export class Lobby extends DurableObject {
     }
     const notice = s.notice && s.notice.until > Date.now() ? s.notice.text : "";
     return {
-      t: "state", code: s.code, title: s.title || "", state: s.state, public: s.public, seeking: s.seeking, fill, seats: SEATS, minHumans: +(this.env.MIN_HUMANS || 2),
+      t: "state", code: s.code, title: s.title || "", state: s.state, public: s.public, seeking: s.seeking, turns: turnsOf(s), turnChoices: TURN_CHOICES,
+      fill, seats: SEATS, minHumans: +(this.env.MIN_HUMANS || 2),
       you: me?.n ?? 0, host: s.members[s.host]?.n ?? 0, startsIn, error: s.error, go, notice,
       queuePos: s.state === "queued" ? s.queuePos || 0 : 0, queuedMs: s.state === "queued" && s.queuedAt ? Date.now() - s.queuedAt : 0, progress: s.match?.progress || null,
       members: s.order.map((p, i) => {
@@ -635,7 +656,8 @@ export class Directory extends DurableObject {
       CREATE TABLE IF NOT EXISTS queue(code TEXT PRIMARY KEY, at INTEGER, seen INTEGER);`);
     // tables from before quick play / analytics
     for (const col of ["seeking INTEGER DEFAULT 0", "online INTEGER DEFAULT 0", "ready INTEGER DEFAULT 0", "host TEXT DEFAULT ''",
-      "created INTEGER DEFAULT 0", "round INTEGER DEFAULT 0", "lastmg TEXT DEFAULT ''", "fin INTEGER DEFAULT 0", "title TEXT DEFAULT ''"])
+      "created INTEGER DEFAULT 0", "round INTEGER DEFAULT 0", "lastmg TEXT DEFAULT ''", "fin INTEGER DEFAULT 0", "title TEXT DEFAULT ''",
+      "host_away INTEGER DEFAULT 0"])   // Lobby.hostAway: 0 here, else the time from which the host is away
       try { this.sql.exec(`ALTER TABLE lobbies ADD COLUMN ${col}`); } catch {}
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));   // pool-agent keepalive, no wake-up
     ctx.blockConcurrencyWhile(async () => { if (!(await ctx.storage.getAlarm())) await ctx.storage.setAlarm(Date.now() + 60e3); });
@@ -689,20 +711,23 @@ export class Directory extends DurableObject {
   }
 
   async report(code, info, events = []) {
-    const { state, public: pub, seeking, title: ttl = "", players, online = 0, ready = 0, host = "", created = 0 } = info;
-    this.sql.exec(`INSERT INTO lobbies (code, state, public, players, updated, seeking, online, ready, host, created, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const { state, public: pub, seeking, title: ttl = "", players, online = 0, ready = 0, host = "", created = 0, hostAway = 0 } = info;
+    this.sql.exec(`INSERT INTO lobbies (code, state, public, players, updated, seeking, online, ready, host, created, title, host_away) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(code) DO UPDATE SET state = excluded.state, public = excluded.public, players = excluded.players, updated = excluded.updated,
-        seeking = excluded.seeking, online = excluded.online, ready = excluded.ready, host = excluded.host, created = excluded.created, title = excluded.title`,
-      code, state, pub ? 1 : 0, players, Date.now(), seeking ? 1 : 0, online, ready, String(host).slice(0, 20), created, String(ttl).slice(0, 30));
+        seeking = excluded.seeking, online = excluded.online, ready = excluded.ready, host = excluded.host, created = excluded.created, title = excluded.title,
+        host_away = excluded.host_away`,
+      code, state, pub ? 1 : 0, players, Date.now(), seeking ? 1 : 0, online, ready, String(host).slice(0, 20), created, String(ttl).slice(0, 30), +hostAway || 0);
     await this.record(code, events);
     return { notice: this.noticeNow() };
   }
   // Quick play: an open public lobby with a free seat. Ones looking for players first, then the fullest.
   // The seat is held at once (players + 1) so two people arriving together don't both count on the last one.
+  // Not one whose host is away (PHA-5930): only the host can start, so a newcomer there could only wait.
   quickMatch() {
     if (this.cfg().publicOff) return null;
+    const now = Date.now();
     const row = this.sql.exec(`SELECT code FROM lobbies WHERE public = 1 AND state = 'open' AND players > 0 AND players < ? AND updated > ?
-      ORDER BY seeking DESC, players DESC, updated DESC LIMIT 1`, SEATS, Date.now() - QUICK_FRESH_MS).toArray()[0];
+      AND (host_away = 0 OR host_away > ?) ORDER BY seeking DESC, players DESC, updated DESC LIMIT 1`, SEATS, now - QUICK_FRESH_MS, now).toArray()[0];
     if (!row) return null;
     this.sql.exec("UPDATE lobbies SET players = players + 1 WHERE code = ?", row.code);
     return row.code;
@@ -728,7 +753,8 @@ export class Directory extends DurableObject {
   // Where this lobby plays: {pending, host} a pool-agent is starting a server of its own (the lobby's matchReady
   // follows), {id, url} a free static POOL server, {position} its place in line. Rows are written before any
   // await: other calls run while one is awaiting, and must not take the same capacity.
-  async claimSlot(code) {
+  // turns: csp_turns for a pool-agent's server (the host's pick); an agent from before PHA-5930 ignores it.
+  async claimSlot(code, turns = DEFAULT_TURNS) {
     const now = Date.now();
     const pm = this.sql.exec("SELECT host, state FROM pmatch WHERE code = ?", code).toArray()[0];
     if (pm && pm.state !== "finished") return { pending: true, host: pm.host };
@@ -744,7 +770,7 @@ export class Directory extends DurableObject {
     const hosts = this.freeHosts();
     if (ahead < hosts.reduce((a, h) => a + h.free, 0)) {
       for (const h of hosts) {
-        if (!this.sendHost(h.id, { t: "start", code })) continue;
+        if (!this.sendHost(h.id, { t: "start", code, turns })) continue;
         this.sql.exec("INSERT INTO pmatch (code, host, state, since, url) VALUES (?, ?, 'starting', ?, ?)", code, h.id, now, h.url);
         this.sql.exec("DELETE FROM queue WHERE code = ?", code);
         this.sql.exec("UPDATE lobbies SET round = 0, lastmg = '', fin = 0 WHERE code = ?", code);
